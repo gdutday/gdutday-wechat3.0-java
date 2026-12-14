@@ -1,7 +1,6 @@
 package com.gdutelc.service.impl;
 
 import com.alibaba.fastjson.JSONObject;
-import com.gdutelc.common.constant.UrlConstant;
 import com.gdutelc.domain.DTO.LoginDto;
 import com.gdutelc.domain.GdutDayWechatUser;
 import com.gdutelc.framework.common.HttpStatus;
@@ -9,7 +8,6 @@ import com.gdutelc.framework.exception.ServiceException;
 import com.gdutelc.service.adapter.AbstractLoginAdapter;
 import com.gdutelc.utils.*;
 import jakarta.annotation.Resource;
-import lombok.extern.slf4j.Slf4j;
 import okhttp3.*;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -29,7 +27,6 @@ import static com.gdutelc.common.constant.UrlConstant.*;
  * @since 2023/9/29 01:47
  * LoginServiceImpl
  */
-@Slf4j
 @Service
 public class LoginServiceImpl extends AbstractLoginAdapter {
 
@@ -112,79 +109,49 @@ public class LoginServiceImpl extends AbstractLoginAdapter {
         tempMap.put("username", gdutDayWechatUser.getUser());
         tempMap.put("password", LiUtils.cbcEncrypt(gdutDayWechatUser.getPassword(), pwdEncryptSalt));
         RequestBody requestBody = JsoupUtils.map2PostUrlCodeString(tempMap);
-        // 由于存在账号密码输入错误，所以只重试1次，不然错误密码次数过多很快就要滑块了
-
-        try (Response responses = okHttpUtils.postByFormUrl(myokHttpClient, EHALL_URL, requestBody)) {
-            // 手动重定向认证
-            debugRedirect(myokHttpClient, responses);
-//            log.info("{}",responses.body());
-            // 修改不允许重定向，手动挨个测试
+        OkHttpClient loginClient = myokHttpClient.newBuilder()
+                .followRedirects(true)
+                .followSslRedirects(false)
+                .addNetworkInterceptor(chain -> secureRedirect(chain.proceed(chain.request())))
+                .build();
+        try (Response response = okHttpUtils.postByFormUrl(loginClient, EHALL_URL, requestBody)) {
+            if (!response.isSuccessful()) {
+                throw new ServiceException("统一认证跳转未完成，请重新登录！", HttpStatus.f003);
+            }
         } catch (ServiceException e) {
-            throw new ServiceException("账号或密码错误", HttpStatus.f005);
-        } catch (Exception e) {
-            throw new ServiceException("内部异常！", HttpStatus.f5001);
+            throw e;
+        } catch (RuntimeException e) {
+            throw new ServiceException("统一认证请求失败，请稍后重试！", HttpStatus.f5001);
         }
     }
 
     @Override
     public void postLoginByUrl(String url, OkHttpClient okHttpClient) {
-        // 构造空的请求体
         try (Response response = okHttpUtils.postByFormUrl(okHttpClient, url, RequestBody.create(new byte[0]))) {
-            if (response.code() != 200) {
+            if (GraduateResponse.isEntry(url)) {
+                GraduateResponse.checkEntry(url, response);
+            } else if (response.code() != 200) {
                 throw new ServiceException("登录异常，请重新登录！", HttpStatus.f003);
             }
-            if (response.body() != null) {
-                response.body().close();
-            }
         } catch (ServiceException e) {
-            throw new ServiceException("登录异常，请重新登录！", HttpStatus.f003);
+            throw e;
         } catch (Exception e) {
-            throw new ServiceException("内部异常！", HttpStatus.f5001);
+            throw new ServiceException("网络请求异常，请重试！", HttpStatus.f5001);
         }
-
-
     }
 
-    private void debugRedirect(OkHttpClient client, Response response) throws IOException {
-        int responseCode = response.code();
-        // 需要发送埋点 追踪 请求
+    static Response secureRedirect(Response response) {
         String location = response.header("Location");
-//        log.debug("Response Code: {}", location);
-        int maxTime = 0;
-        // 在请求都上添加 https://ehall.gdut.edu.cn:443/login?service=https://ehall.gdut.edu.cn/new/index.html&ticket=
-        while (responseCode == 301 || responseCode == 302 || responseCode == 303 || responseCode == 307 || responseCode == 308) {
-//            System.out.println("Redirecting to: " + location);
-
-            Request newRequest = new Request.Builder()
-                    .url(location).header("Host", "authserver.gdut.edu.cn")
-                    .header("Pragma", "no-cache")
-                    .header("Referer", "https://authserver.gdut.edu.cn/authserver/login?type=userNameLogin")
-                    .header("sec-ch-ua", "\"(Not(A:Brand\";v=\"99\", \"Google Chrome\";v=\"130\", \"Chromium\";v=\"130\"")
-                    .header("sec-ch-ua-full-version-list", "\"(Not(A:Brand\";v=\"99.0.0.0\", \"Google Chrome\";v=\"130\", \"Chromium\";v=\"130\"")
-                    .header("sec-ch-ua-mobile", "?0")
-                    .header("sec-ch-ua-platform", "\"Linux\"")
-                    .header("sec-fetch-dest", "document")
-                    .header("sec-fetch-mode", "navigate")
-                    .header("sec-fetch-site", "same-site")
-                    .header("sec-fetch-user", "?1")
-                    .header("upgrade-insecure-requests", "1")
-                    .header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6613.35 Safari/537.36")
-//                    .headers(headers)
-                    .get() // 使用 GET 方法
-                    .build();
-
-            response.close(); // 关闭上一个响应
-            //
-            response = client.newCall(newRequest).execute();
-            responseCode = response.code();
-//            log.debug("Response Code: {}", responseCode);
-//            log.debug("Response Body: {}", response.body().string());
-            location = response.header("Location");
-            // 最后会无限重定向，因为nginx一直永远返回302
-            if(StringUtils.isEmpty(location)||maxTime>3){
-                break;
-            }
-            maxTime++;
+        if (!response.isRedirect() || location == null) {
+            return response;
         }
+        HttpUrl target = response.request().url().resolve(location);
+        if (target == null || target.isHttps() || target.port() != 80
+                || !response.request().url().host().equals(target.host())
+                || !target.host().equals(HttpUrl.get(EHALL_URL).host())) {
+            return response;
+        }
+        HttpUrl secure = target.newBuilder().scheme("https").port(443).build();
+        return response.newBuilder().header("Location", secure.toString()).build();
     }
 }

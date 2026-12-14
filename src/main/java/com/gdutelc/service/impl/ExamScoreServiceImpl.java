@@ -143,22 +143,13 @@ public class ExamScoreServiceImpl implements ExamScoreService {
      */
 
     public Map<String, ArrayList<ExamScoreDto>> getGraduateScore(OkHttpClient okHttpClient, String cookies) {
-        String content = null;
-        JSONObject object = null;
-        try (Response response = okHttpUtils.getAddCookie(okHttpClient, UrlConstant.GRADUATE_EXAM, cookies)) {
-            assert response.body() != null;
-            content = response.body().string();
+        JSONArray rows;
+        OkHttpClient client = okHttpClient.newBuilder().followRedirects(false).build();
+        try (Response response = okHttpUtils.getAddCookie(client, UrlConstant.GRADUATE_EXAM, cookies)) {
+            rows = GraduateResponse.rows(response, "xscjcx", HttpStatus.f008);
         } catch (IOException e) {
             throw new ServiceException("网络请求异常，请重试！", HttpStatus.f5001);
         }
-        try {
-            object = JSONObject.parseObject(content);
-        } catch (Exception e) {
-            throw new ServiceException("身份信息过期，请重新登录！", HttpStatus.BAD_REQUEST);
-        }
-        JSONObject datas = object.getJSONObject("datas");
-        JSONObject jsonObject = datas.getJSONObject("xscjcx");
-        JSONArray rows = jsonObject.getJSONArray("rows");
         List<ExamScoreDto> arrayList = JSONObject.parseArray(rows.toString(), ExamScoreDto.class);
         // stream 流过滤Result字段为空的
         arrayList.removeIf(e -> StringUtils.isEmpty(e.getResult()));
