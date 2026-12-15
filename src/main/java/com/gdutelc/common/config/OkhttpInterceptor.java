@@ -6,6 +6,8 @@ import okhttp3.Response;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.net.ssl.SSLException;
+import java.io.IOException;
 
 /**
  * @author Ymri
@@ -15,7 +17,7 @@ import org.slf4j.LoggerFactory;
  */
 class OkhttpInterceptor implements Interceptor {
 
-    private final int  maxRentry;// 最大重试次数
+    private final int maxRentry;// 最大重试次数
 
     public OkhttpInterceptor(int maxRentry) {
         this.maxRentry = maxRentry;
@@ -23,27 +25,22 @@ class OkhttpInterceptor implements Interceptor {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(OkhttpInterceptor.class);
 
-
     @Override
-    public Response intercept(Chain chain) {
-        /* 递归 4次下发请求，如果仍然失败 则返回 null ,但是 intercept must not return null.
-         * 返回 null 会报 IllegalStateException 异常
-         * */
+    public Response intercept(Chain chain) throws IOException {
         return retry(chain, 0);
     }
 
-    Response retry(Chain chain, int retryCent) {
+    Response retry(Chain chain, int retryCent) throws IOException {
         Request request = chain.request();
-        Response response = null;
         try {
-             LOGGER.debug("第" + (retryCent + 1) + "次执行下发NEF请求.");
-            response = chain.proceed(request);
-        } catch (Exception e) {
-            if (maxRentry > retryCent) {
-                LOGGER.error("请求 "+request.url()+" 出现异常："+e.getMessage());
+            LOGGER.debug("第" + (retryCent + 1) + "次执行下发NEF请求.");
+            return chain.proceed(request);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.error("请求 " + request.url() + " 出现异常：" + e.getMessage());
+            if (maxRentry > retryCent && !(e instanceof SSLException)) {
                 return retry(chain, retryCent + 1);
             }
+            throw e;
         }
-        return response;
     }
 }
