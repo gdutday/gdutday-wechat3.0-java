@@ -1,7 +1,6 @@
 package com.gdutelc.service.adapter;
 
 import com.alibaba.fastjson.JSONObject;
-import com.gdutelc.common.constant.UrlConstant;
 import com.gdutelc.domain.DTO.LoginDto;
 import com.gdutelc.domain.GdutDayWechatUser;
 import com.gdutelc.framework.common.HttpStatus;
@@ -12,6 +11,7 @@ import jakarta.annotation.Resource;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.extern.slf4j.Slf4j;
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.RequestBody;
 import okhttp3.Response;
@@ -104,58 +104,46 @@ public abstract class AbstractLoginAdapter implements LoginService {
         }
     }
 
-    /**
-     * 统一登录
-     * 全局共用一个okhttp，但是每次都复用okhttpclinent,
-     * 严格使用工具new okhttp,登录的时候直接传入new的cookie,最后记得释放和清空
-     * 除登录外其他可直接复用全局的，需要先清除
-     * 1.拿到页面参数
-     * 2.通过登录
-     * 3.身份校验
-     * 4.通过认证
-     *
-     * @param gdutDayWechatUser 小程序登录VO
-     */
-    public LoginDto ehallLogin(GdutDayWechatUser gdutDayWechatUser) {
+    public LoginDto ehallLogin(GdutDayWechatUser user) {
         GdutDayCookieJar cookieJar = new GdutDayCookieJar();
-        OkHttpClient myokHttpClient = okHttpUtils.makeOkhttpClient(cookieJar);
-        // 取消先验滑块，后续单独提供接口或者前端直接请求
-        // this.checkBlock(gdutDayWechatUser, myokHttpClient);
-        String cookieStr = null;
+        OkHttpClient client = okHttpUtils.makeOkhttpClient(cookieJar);
+        preLogin(user, client);
+        int userType;
         try {
-            this.preLogin(gdutDayWechatUser, myokHttpClient);
-            // 获得用户信息
-            // 从登录的账号获得用户类型
-            int userType = getUserInfoFromEhall(myokHttpClient);
-            if (userType < 0) {
-                throw new ServiceException("请检查请求参数！", HttpStatus.f002);
-            }
-            if (userType == UNDER_GRADUATE) {
-                // 本科登录，传入本科教务系统地址
-                // 修改回自动重定向地址，便于系统自动重新认证
-                myokHttpClient = okHttpUtils.makeOkhttpClientAuto(cookieJar);
-                this.postLoginByUrl(UNDER_GRADUATE_LOGIN, myokHttpClient);
-            } else if (userType == GRADUATE) {
-                // 研究生修改域名，需要和本科生一样利用302跳转登录
-                myokHttpClient = okHttpUtils.makeOkhttpClientAuto(cookieJar);
-                // 研究生登录，传入研究生登录地址
-                this.postLoginByUrl(UrlConstant.GRADUATE_EHALL_LOGIN, myokHttpClient);
-
-                // 认证成绩系统 此后研究的每个应用都需要单独授权过认证，找到接口header里面的Referer，请求下
-                this.postLoginByUrl(UrlConstant.GRADUATE_EHALL_SCORE_LOGIN, myokHttpClient);
-                // 课表应用
-                this.postLoginByUrl(UrlConstant.GRADUATE_KB_LOGIN, myokHttpClient);
-
-            } else if (userType == TEACHER) {
-                this.postLoginByUrl(UrlConstant.TEACHER__EHALL_LOGIN, myokHttpClient);
-            }
-            cookieStr = OkHttpUtils.getCookies(cookieJar.cookies);
-            return new LoginDto(cookieStr, userType);
-        } catch (IOException e) {
+            userType = getUserInfoFromEhall(client);
+        } catch (IOException failure) {
             throw new ServiceException("网络请求异常，请重试！", HttpStatus.f5001);
         }
+
+        String dataUrl;
+        if (userType == GRADUATE) {
+            OkHttpClient graduateClient = okHttpUtils.makeOkhttpClientAuto(cookieJar);
+            postLoginByUrl(GRADUATE_EHALL_LOGIN, graduateClient);
+            postLoginByUrl(GRADUATE_EHALL_SCORE_LOGIN, graduateClient);
+            postLoginByUrl(GRADUATE_KB_LOGIN, graduateClient);
+            return new LoginDto(graduateCookies(cookieJar), userType);
+        } else if (userType == UNDER_GRADUATE) {
+            postLoginByUrl(UNDER_GRADUATE_LOGIN, okHttpUtils.makeOkhttpClientAuto(cookieJar));
+            dataUrl = UNDER_CLAZZ;
+        } else if (userType == TEACHER) {
+            postLoginByUrl(TEACHER__EHALL_LOGIN, client);
+            dataUrl = EHALL_USER_INFO;
+        } else {
+            throw new ServiceException("请检查请求参数！", HttpStatus.f002);
+        }
+        return new LoginDto(OkHttpUtils.getCookies(cookieJar.loadForRequest(HttpUrl.get(dataUrl))), userType);
     }
 
+    private String graduateCookies(GdutDayCookieJar cookieJar) {
+        HttpUrl scoreUrl = HttpUrl.get(GRADUATE_EXAM);
+        var cookies = cookieJar.loadForRequest(HttpUrl.get(GRADUATE_SEMESTER)).stream()
+                .filter(cookie -> cookie.matches(scoreUrl))
+                .toList();
+        if (cookies.stream().noneMatch(cookie -> "GS_SESSIONID".equals(cookie.name()) && !cookie.value().isBlank())) {
+            throw new ServiceException("研究生系统未建立有效会话，请重新登录！", HttpStatus.f003);
+        }
+        return OkHttpUtils.getCookies(cookies);
+    }
 
     /**
      * Pre login to ehall
