@@ -137,8 +137,9 @@ public class LoginServiceImpl extends AbstractLoginAdapter {
                     return;
                 }
                 HttpUrl target = response.request().url().resolve(location);
-                if (target == null || !target.isHttps() || target.port() != 443
-                        || !target.host().endsWith(".gdut.edu.cn")) {
+                if (target == null || (!"https".equals(target.scheme()) && !"http".equals(target.scheme()))
+                        || target.port() != HttpUrl.defaultPort(target.scheme())
+                        || (!"gdut.edu.cn".equals(target.host()) && !target.host().endsWith(".gdut.edu.cn"))) {
                     throw new ServiceException("统一认证跳转地址异常，请重新登录！", HttpStatus.f003);
                 }
                 url = target.toString();

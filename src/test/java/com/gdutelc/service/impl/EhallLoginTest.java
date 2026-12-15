@@ -63,6 +63,10 @@ class EhallLoginTest {
                 assertTrue(++follows <= 5);
                 return reply(request, 302, "").newBuilder().header("Location", "/continue").build();
             }
+            if (url.toString().equals("http://ehall.gdut.edu.cn/new/index.html")) {
+                follows++;
+                return reply(request, 200, "<html>portal</html>");
+            }
             if (url.toString().equals(EHALL_USER_INFO)) {
                 identityChecks++;
                 return reply(request, identityStatus, identity);
@@ -118,6 +122,16 @@ class EhallLoginTest {
         assertThrows(ServiceException.class, () -> login.ehallLogin(user));
         assertEquals(1, posts);
         assertEquals(0, identityChecks);
+    }
+
+    @Test
+    void httpRedirectToCampusSubdomainIsAccepted() {
+        destination = "http://ehall.gdut.edu.cn/new/index.html";
+        var result = login.ehallLogin(user);
+        assertEquals(2, result.getUserType());
+        assertEquals(1, posts);
+        assertEquals(1, follows);
+        assertEquals(1, identityChecks);
     }
 
     @ParameterizedTest

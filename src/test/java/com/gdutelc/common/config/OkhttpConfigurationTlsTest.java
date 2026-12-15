@@ -29,7 +29,7 @@ class OkhttpConfigurationTlsTest {
     @Test
     void acceptsGdutApexCertificateForCampusSubdomainYjsxt() throws Exception {
         try (TestTlsServer server = startServer("CN=gdut.edu.cn, O=广东工业大学, L=广州, ST=广东, C=CN",
-                "dns:gdut.edu.cn,dns:gdut.cn")) {
+                "dns:gdut.edu.cn,dns:gdut.cn", null)) {
             OkHttpClient client = loopbackClient(new OkhttpConfiguration());
             Request request = new Request.Builder()
                     .url("https://yjsxt.gdut.edu.cn:" + server.port() + "/gsapp/sys/yjsemaphome/portal/index.do")
@@ -44,7 +44,22 @@ class OkhttpConfigurationTlsTest {
     @Test
     void acceptsAnySelfSignedCertificateRegardlessOfSubjectAltNames() throws Exception {
         try (TestTlsServer server = startServer("CN=internal-gateway.local",
-                "dns:internal-gateway.local")) {
+                "dns:internal-gateway.local", null)) {
+            OkHttpClient client = loopbackClient(new OkhttpConfiguration());
+            Request request = new Request.Builder()
+                    .url("https://yjsxt.gdut.edu.cn:" + server.port() + "/gsapp/sys/yjsemaphome/portal/index.do")
+                    .build();
+            try (Response response = client.newCall(request).execute()) {
+                assertEquals(200, response.code());
+                assertEquals("ok", response.body().string());
+            }
+        }
+    }
+
+    @Test
+    void acceptsExpiredShortTermCertificate() throws Exception {
+        try (TestTlsServer server = startServer("CN=gdut.edu.cn",
+                "dns:gdut.edu.cn", "-10d")) {
             OkHttpClient client = loopbackClient(new OkhttpConfiguration());
             Request request = new Request.Builder()
                     .url("https://yjsxt.gdut.edu.cn:" + server.port() + "/gsapp/sys/yjsemaphome/portal/index.do")
@@ -76,12 +91,12 @@ class OkhttpConfigurationTlsTest {
                 .build();
     }
 
-    private static TestTlsServer startServer(String subjectDn, String sanSpec) throws Exception {
+    private static TestTlsServer startServer(String subjectDn, String sanSpec, String startDate) throws Exception {
         Path p12 = Files.createTempFile("gdut-tls-test-", ".p12");
         Files.deleteIfExists(p12);
         String password = "changeit";
         String keytool = Path.of(System.getProperty("java.home"), "bin", "keytool").toString();
-        Process proc = new ProcessBuilder(
+        java.util.ArrayList<String> cmd = new java.util.ArrayList<>(List.of(
                 keytool,
                 "-genkeypair",
                 "-alias", "server",
@@ -93,8 +108,13 @@ class OkhttpConfigurationTlsTest {
                 "-keypass", password,
                 "-dname", subjectDn,
                 "-ext", "SAN=" + sanSpec,
-                "-validity", "7"
-        ).redirectErrorStream(true).start();
+                "-validity", startDate == null ? "7" : "1"
+        ));
+        if (startDate != null) {
+            cmd.add("-startdate");
+            cmd.add(startDate);
+        }
+        Process proc = new ProcessBuilder(cmd).redirectErrorStream(true).start();
         String out = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         assertEquals(0, proc.waitFor(), out);
 

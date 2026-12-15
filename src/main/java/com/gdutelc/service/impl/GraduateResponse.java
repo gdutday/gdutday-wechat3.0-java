@@ -30,8 +30,10 @@ final class GraduateResponse {
     static void checkEntry(String entry, Response response) throws IOException {
         HttpUrl expected = ENTRIES.get(entry);
         HttpUrl actual = response.request().url();
-        if (response.code() != 200 || !actual.scheme().equals(expected.scheme())
-                || !actual.host().equals(expected.host()) || actual.port() != expected.port()
+        boolean validSchemeAndPort = ("https".equals(actual.scheme()) || "http".equals(actual.scheme()))
+                && actual.port() == HttpUrl.defaultPort(actual.scheme());
+        if (response.code() != 200 || !validSchemeAndPort
+                || !actual.host().equals(expected.host())
                 || !actual.encodedPath().equals(expected.encodedPath()) || response.body() == null) {
             throw new ServiceException("研究生系统授权未完成，请重新登录！", HttpStatus.f003);
         }
