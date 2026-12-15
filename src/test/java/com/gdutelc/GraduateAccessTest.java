@@ -80,12 +80,12 @@ class GraduateAccessTest {
     }
 
     @Test
-    void acceptsHttpLandingOnGraduateEntry() {
+    void rejectsHttpDowngradeOnGraduateEntry() {
         HttpUrl httpEntry = HttpUrl.get(GRADUATE_KB_LOGIN).newBuilder().scheme("http").port(80).build();
         OkHttpClient client = client(chain -> reply(
                 chain.request().newBuilder().url(httpEntry).build(),
                 "<html><script src='app.js'></script></html>"));
-        assertDoesNotThrow(() -> login.postLoginByUrl(GRADUATE_KB_LOGIN, client));
+        assertThrows(ServiceException.class, () -> login.postLoginByUrl(GRADUATE_KB_LOGIN, client));
     }
 
     @Test
