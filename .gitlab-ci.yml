@@ -283,7 +283,7 @@ helm-build:
     - echo "============================== PACKAGE CHART ==============================="
     - helm package helm/gdutdays --version ${BIG_VERSION}-$(echo $COMMIT_TIME)
     - echo "=============================== PUSH CHARTS ================================"
-    - helm push gdutdays-helm-* oci://${HARBORHOST}/gdutdays
+    - helm push gdutdays-helm-* oci://${HARBORHOST}/gdutdays 2>&1 | tee push.log
     # The script has cd'ed into server/helm/charts; artifacts are resolved from the project root.
     - |
       CHART_DIGEST=$(awk '/^Digest:/ {print $2; exit}' push.log)
