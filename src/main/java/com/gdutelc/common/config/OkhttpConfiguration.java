@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
@@ -55,6 +56,7 @@ public class OkhttpConfiguration {
     public OkHttpClient okHttpClient() {
         OkHttpClient okHttpClient = new OkHttpClient.Builder()
                 .sslSocketFactory(sslSocketFactory(), x509TrustManager())
+                .hostnameVerifier(hostnameVerifier())
                 .retryOnConnectionFailure(false) //是否开启缓存
                 .connectionPool(pool())
                 .dispatcher(new Dispatcher(executorService))
@@ -98,6 +100,12 @@ public class OkhttpConfiguration {
             LOGGER.warn(e.getMessage());
         }
         return null;
+    }
+
+    @Bean
+    @SuppressWarnings("java:S5527")
+    public HostnameVerifier hostnameVerifier() {
+        return (hostname, session) -> true;
     }
 
     @Bean

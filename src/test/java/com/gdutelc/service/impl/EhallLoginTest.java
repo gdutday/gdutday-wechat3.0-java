@@ -121,7 +121,8 @@ class EhallLoginTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"http://other.example/", "https://untrusted.example/", "http://authserver.gdut.edu.cn:8080/"})
+    @ValueSource(strings = {"http://other.example/", "https://untrusted.example/",
+            "http://authserver.gdut.edu.cn:8080/", "http://ehall.gdut.edu.cn/new/index.html"})
     void refusesUnsafeDestinations(String location) {
         destination = location;
         assertThrows(ServiceException.class, () -> login.ehallLogin(user));
