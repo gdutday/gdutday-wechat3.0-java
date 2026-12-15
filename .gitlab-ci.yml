@@ -284,6 +284,15 @@ helm-build:
     - helm package helm/gdutdays --version ${BIG_VERSION}-$(echo $COMMIT_TIME)
     - echo "=============================== PUSH CHARTS ================================"
     - helm push gdutdays-helm-* oci://${HARBORHOST}/gdutdays
+    # The script has cd'ed into server/helm/charts; artifacts are resolved from the project root.
+    - |
+      CHART_DIGEST=$(awk '/^Digest:/ {print $2; exit}' push.log)
+      if ! echo "${CHART_DIGEST}" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+        echo "Failed to resolve chart digest, got: '${CHART_DIGEST}'" >&2
+        exit 1
+      fi
+      echo "CHART_DIGEST=${CHART_DIGEST}" >> "${CI_PROJECT_DIR}/build.env"
+    - cat "${CI_PROJECT_DIR}/build.env"
   artifacts:
     reports:
       dotenv: build.env
