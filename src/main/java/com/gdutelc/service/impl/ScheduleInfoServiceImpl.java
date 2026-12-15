@@ -11,7 +11,6 @@ import com.gdutelc.domain.query.ScheduleInfoQueryDto;
 import com.gdutelc.framework.common.HttpStatus;
 import com.gdutelc.framework.exception.ServiceException;
 import com.gdutelc.service.ScheduleInfoService;
-import com.gdutelc.utils.GdutDayCookieJar;
 import com.gdutelc.utils.JsoupUtils;
 import com.gdutelc.utils.OkHttpUtils;
 import com.gdutelc.utils.StringUtils;
@@ -25,7 +24,6 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.util.*;
-import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 
 /**
@@ -72,27 +70,15 @@ public class ScheduleInfoServiceImpl implements ScheduleInfoService {
 
     @Override
     public Map<String, ArrayList<ScheduleInfoDto>> getScheduleInfo(ScheduleInfoQueryDto queryDto) {
-//        GdutDayCookieJar gdutDayCookieJar = new GdutDayCookieJar();
-        OkHttpClient okHttpClient = okHttpUtils.makeOkhttpClient();
-        Integer termId = 0;
-        if (queryDto.getUserType().equals(RoleConstant.UNDER_GRADUATE)) {
-
-            if (queryDto.getTermId() != null) {
-                // 学期转换，见注释
-                termId = (queryDto.getTermId() / 10) * 100 + queryDto.getTermId() % 10;
-            } else {
-                ;
-                // 本科生补充学期请求
-            }
-            return getUnderGraduateSchedule(okHttpClient, termId, queryDto.getCookies());
-        } else if (queryDto.getUserType().equals(RoleConstant.GRADUATE)) {
-            if (queryDto.getTermId() != null) {
-                termId = queryDto.getTermId();
-            } else {
-                termId = this.getGraduateTermId(queryDto.getCookies(), okHttpClient);
-                //LOG.info("获得学期信息："+termId);
-            }
-            return getGraduateSchedule(okHttpClient, termId, queryDto.getCookies());
+        OkHttpClient client = okHttpUtils.makeOkhttpClient();
+        Integer termId = queryDto.getTermId();
+        if (RoleConstant.UNDER_GRADUATE.equals(queryDto.getUserType())) {
+            int term = termId == null ? 0 : (termId / 10) * 100 + termId % 10;
+            return getUnderGraduateSchedule(client, term, queryDto.getCookies());
+        }
+        if (RoleConstant.GRADUATE.equals(queryDto.getUserType())) {
+            int term = termId == null ? getGraduateTermId(queryDto.getCookies(), client) : termId;
+            return getGraduateSchedule(client, term, queryDto.getCookies());
         }
         return null;
     }
@@ -108,67 +94,14 @@ public class ScheduleInfoServiceImpl implements ScheduleInfoService {
     private Map<String, ArrayList<ScheduleInfoDto>> getGraduateSchedule(OkHttpClient okHttpClient, Integer termId, String cookies) {
         String url = UrlConstant.GRADUATE_KB;
         url = url.replace("20221", termId.toString());
-        String content;
-        try (Response response = okHttpUtils.postByFormUrlWithCookie(okHttpClient, url, JsoupUtils.map2PostUrlCodeString(new HashMap<>()), cookies)) {
-            assert response.body() != null;
-            content = response.body().string();
+        JSONArray rows;
+        OkHttpClient client = okHttpClient.newBuilder().followRedirects(false).build();
+        try (Response response = okHttpUtils.postByFormUrlWithCookie(client, url, JsoupUtils.map2PostUrlCodeString(new HashMap<>()), cookies)) {
+            rows = GraduateResponse.rows(response, "xspkjgcx", HttpStatus.f006);
         } catch (IOException e) {
-            throw new ServiceException("课表获取失败，请重试！", 400);
+            throw new ServiceException("网络请求异常，请重试！", HttpStatus.f5001);
         }
-        //课程返回的数据结构
-        //{
-        //    "datas": {
-        //        "xspkjgcx": {
-        //            "totalSize": 19,
-        //            "pageSize": 999,
-        //            "rows": [
-        //                {
-        //                    "BY6": null,
-        //                    "BY5": null,
-        //                    "XS": 16,
-        //                    "BY4": null,
-        //                    "KSJCDM": 8,
-        //                    "JASMC": "教2-425（专用课室）",
-        //                    "BY3": null,
-        //                    "WID": "405b2052-fe29-4f20-a484-7c8aab4b16e1",
-        //                    "XQ": 2,
-        //                    "BY2": null,
-        //                    "BY1": null,
-        //                    "KSSJ": 1630,
-        //                    "SKFSDM_DISPLAY": "讲授",
-        //                    "XH": null,
-        //                    "ORDERFILTER": null,
-        //                    "CZR": "00006869",
-        //                    "BZ": null,
-        //                    "KCMC": "新时代中国特色社会主义理论与实践",
-        //                    "SKFSDM": "01",
-        //                    "XM": null,
-        //                    "ZCBH": "111111111111111100000000000000",
-        //                    "XNXQDM": "20222",
-        //                    "CZSJ": "2023-01-03 00:00:00",
-        //                    "JSXM": "冯英",
-        //                    "KBBZ": null,
-        //                    "RZLBDM": null,
-        //                    "BJDM": "43a7fed5095a45b389e578cffddf33f1",
-        //                    "SFQZAP": null,
-        //                    "BJMC": "新时代14",
-        //                    "JSJCDM": 8,
-        //                    "ZCMC": "1-16周",
-        //                    "JSSJ": 1715,
-        //                    "JCFADM": "01",
-        //                    "QZAPYY": null,
-        //                    "BY7": null,
-        //                    "BY8": null,
-        //                    "BY9": null,
-        //                    "JASDM": "11020425",
-        //                    "KCDM": "218029",
-        //                    "BY10": null
-        //                }]
-        //                  }
-        //          }
-        //}
-
-        return getGraduateScheduleDataClear(content);
+        return mapGraduateSchedule(rows);
     }
 
     /**
@@ -178,15 +111,15 @@ public class ScheduleInfoServiceImpl implements ScheduleInfoService {
      * @return Map
      */
     public Map<String, ArrayList<ScheduleInfoDto>> getGraduateScheduleDataClear(String content) {
+        return mapGraduateSchedule(GraduateResponse.parseRows(content, "xspkjgcx", HttpStatus.f006));
+    }
+
+    private Map<String, ArrayList<ScheduleInfoDto>> mapGraduateSchedule(JSONArray rows) {
         LinkedHashMap<String, ArrayList<ScheduleInfoDto>> map = new LinkedHashMap<>();
         for (int i = 1; i < 22; i++) {
             map.put(String.valueOf(i), new ArrayList<>());
         }
         try {
-            JSONObject object = JSONObject.parseObject(content);
-            JSONObject datas = object.getJSONObject("datas");
-            JSONObject jsonObject = datas.getJSONObject("xspkjgcx");
-            JSONArray rows = jsonObject.getJSONArray("rows");
             for (int i = 0; i < rows.size(); i++) {
                 JSONObject jsonObject1 = rows.getJSONObject(i);
                 ScheduleInfoDto scheduleInfoDto = new ScheduleInfoDto();
@@ -220,17 +153,8 @@ public class ScheduleInfoServiceImpl implements ScheduleInfoService {
                 // 根据开始时间获得结束时间
                 Integer i1 = ScheduleInfoServiceImpl.timeToCourseSection.get(startTime);
                 Integer i2 = ScheduleInfoServiceImpl.timeToCourseSection.get(endTime);
-                if (i1.compareTo(i2) == 0) {
-                    scheduleInfoDto.setCourseSection(i1.toString());
-                } else {
-                    String cs = "";
-                    for (int j = i1; j <= i2; j++) {
-                        cs += j;
-                        if (j < i2) {
-                            cs += ",";
-                        }
-                    }
-                    scheduleInfoDto.setCourseSection(cs);
+                if (i1 == null || i2 == null || i1 > i2) {
+                    throw new ServiceException("研究生课表节次异常！", HttpStatus.f006);
                 }
                 //周次
                 String zcmc = jsonObject1.getString("ZCMC");
@@ -261,25 +185,15 @@ public class ScheduleInfoServiceImpl implements ScheduleInfoService {
                             if (oddsFlag >= 0 && !(j % 2 == oddsFlag)) {
                                 continue;
                             }
-                            ArrayList<ScheduleInfoDto> scheduleInfoDtos = map.get(String.valueOf(j));
-                            ScheduleInfoDto scheduleInfoDto1 = new ScheduleInfoDto();
-                            // 使用浅拷贝，原来的引用不会被修改
-                            BeanUtils.copyProperties(scheduleInfoDto, scheduleInfoDto1);
-                            scheduleInfoDto1.setCourseWeek(String.valueOf(j));
-                            scheduleInfoDtos.add(scheduleInfoDto1);
+                            addSections(map, String.valueOf(j), scheduleInfoDto, i1, i2);
                         }
                     } else {
                         // 只有单周情况
-                        ArrayList<ScheduleInfoDto> scheduleInfoDtos = map.get(string);
-                        ScheduleInfoDto scheduleInfoDto1 = new ScheduleInfoDto();
-                        BeanUtils.copyProperties(scheduleInfoDto, scheduleInfoDto1);
-                        scheduleInfoDto1.setCourseWeek(string);
-                        scheduleInfoDtos.add(scheduleInfoDto1);
+                        addSections(map, string, scheduleInfoDto, i1, i2);
                     }
                 }
             }
         } catch (NumberFormatException e) {
-//            LOG.info(e.getMessage());
             throw new ServiceException("数据处理异常，请检查身份是否过期！", HttpStatus.BAD_REQUEST);
         } catch (JSONException e) {
             throw new ServiceException("请检查输入参数或者身份是否过期！", HttpStatus.BAD_REQUEST);
@@ -455,20 +369,46 @@ public class ScheduleInfoServiceImpl implements ScheduleInfoService {
     }
 
     public Integer getGraduateTermId(String cookie, OkHttpClient okHttpClient) {
-        try (Response response = okHttpUtils.getAddCookie(okHttpClient, UrlConstant.GRADUATE_SEMESTER, cookie)) {
-            assert response.body() != null;
-            String content = response.body().string();
-            JSONObject object = JSONObject.parseObject(content);
-            JSONObject datas = object.getJSONObject("datas");
-            JSONObject jsonObject = datas.getJSONObject("kfdxnxqcx");
-            JSONArray rows = jsonObject.getJSONArray("rows");
-            JSONObject data = rows.getJSONObject(0);
-            return Integer.parseInt(data.getString("WID"));
+        OkHttpClient client = okHttpClient.newBuilder().followRedirects(false).build();
+        try (Response response = okHttpUtils.getAddCookie(client, UrlConstant.GRADUATE_SEMESTER, cookie)) {
+            JSONArray rows = GraduateResponse.rows(response, "kfdxnxqcx", HttpStatus.f006);
+            for (Object row : rows) {
+                if (row instanceof JSONObject term && "1".equals(term.getString("SFDQXQ"))) {
+                    return termId(term);
+                }
+            }
+            if (!rows.isEmpty() && rows.get(0) instanceof JSONObject first) {
+                return termId(first);
+            }
+            throw new ServiceException("研究生系统暂无可用学期！", HttpStatus.f006);
         } catch (IOException e) {
             LOG.warn(e.getMessage());
             throw new ServiceException("网络请求异常，请重试！", HttpStatus.f5001);
         }
     }
 
+    private void addSections(Map<String, ArrayList<ScheduleInfoDto>> weeks, String week,
+                             ScheduleInfoDto course, int start, int end) {
+        List<ScheduleInfoDto> classes = weeks.get(week);
+        if (classes == null) {
+            throw new ServiceException("研究生课表周次异常！", HttpStatus.f006);
+        }
+        for (int section = start; section <= end; section++) {
+            ScheduleInfoDto item = new ScheduleInfoDto();
+            BeanUtils.copyProperties(course, item);
+            item.setCourseWeek(week);
+            item.setCourseSection(String.valueOf(section));
+            classes.add(item);
+        }
+    }
 
+    private int termId(JSONObject term) {
+        for (String field : List.of("XNXQDM", "WID")) {
+            String value = term.getString(field);
+            if (value != null && value.matches("[0-9]{5}")) {
+                return Integer.parseInt(value);
+            }
+        }
+        throw new ServiceException("研究生系统返回的学期代码异常！", HttpStatus.f006);
+    }
 }
