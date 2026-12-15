@@ -30,6 +30,8 @@ import static com.gdutelc.common.constant.UrlConstant.*;
 @Service
 public class LoginServiceImpl extends AbstractLoginAdapter {
 
+    private static final int MAX_LOGIN_REDIRECTS = 5;
+
     @Resource
     private OkHttpUtils okHttpUtils;
 
@@ -109,19 +111,38 @@ public class LoginServiceImpl extends AbstractLoginAdapter {
         tempMap.put("username", gdutDayWechatUser.getUser());
         tempMap.put("password", LiUtils.cbcEncrypt(gdutDayWechatUser.getPassword(), pwdEncryptSalt));
         RequestBody requestBody = JsoupUtils.map2PostUrlCodeString(tempMap);
-        OkHttpClient loginClient = myokHttpClient.newBuilder()
-                .followRedirects(true)
-                .followSslRedirects(false)
-                .addNetworkInterceptor(chain -> secureRedirect(chain.proceed(chain.request())))
-                .build();
-        try (Response response = okHttpUtils.postByFormUrl(loginClient, EHALL_URL, requestBody)) {
-            if (!response.isSuccessful()) {
-                throw new ServiceException("统一认证跳转未完成，请重新登录！", HttpStatus.f003);
-            }
+        OkHttpClient loginClient = myokHttpClient.newBuilder().followRedirects(false).build();
+        try {
+            followLoginRedirects(loginClient, requestBody);
         } catch (ServiceException e) {
             throw e;
         } catch (RuntimeException e) {
             throw new ServiceException("统一认证请求失败，请稍后重试！", HttpStatus.f5001);
+        }
+    }
+
+    private void followLoginRedirects(OkHttpClient client, RequestBody form) {
+        String url = EHALL_URL;
+        for (int hop = 0; hop <= MAX_LOGIN_REDIRECTS; hop++) {
+            try (Response response = hop == 0 ? okHttpUtils.postByFormUrl(client, url, form)
+                    : okHttpUtils.get(client, url)) {
+                if (response.isSuccessful()) {
+                    return;
+                }
+                if (!response.isRedirect()) {
+                    throw new ServiceException("统一认证跳转未完成，请重新登录！", HttpStatus.f003);
+                }
+                String location = secureRedirect(response).header("Location");
+                if (hop == MAX_LOGIN_REDIRECTS || location == null || location.isBlank()) {
+                    return;
+                }
+                HttpUrl target = response.request().url().resolve(location);
+                if (target == null || !target.isHttps() || target.port() != 443
+                        || !target.host().endsWith(".gdut.edu.cn")) {
+                    throw new ServiceException("统一认证跳转地址异常，请重新登录！", HttpStatus.f003);
+                }
+                url = target.toString();
+            }
         }
     }
 

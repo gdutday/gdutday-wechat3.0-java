@@ -164,9 +164,11 @@ public abstract class AbstractLoginAdapter implements LoginService {
         String userNum;
         // 从接口获得用户类型
         try (Response response = okHttpUtils.get(myokHttpClient, EHALL_USER_INFO)) {
+            if (!response.isSuccessful()) {
+                throw new ServiceException("统一认证身份校验失败，请重新登录！", HttpStatus.f003);
+            }
             assert response.body() != null;
             html = response.body().string();
-            response.body().close();
         }
         userNum = OkHttpUtils.getUid(html);
         if (userNum == null) {
