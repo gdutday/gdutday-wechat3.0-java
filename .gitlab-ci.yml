@@ -240,6 +240,17 @@ docker-build-and-push:
     # - docker rmi ${HARBORHOST}/gdutdays/gdutdays:${BIG_VERSION}-$(echo $COMMIT_TIME)
     - echo "============================ EXPORT IMAGE TAGS ============================="
     - echo "COMMIT_TIME=$COMMIT_TIME" >> build.env
+    # Digest of the annotated index; image-sign signs exactly this artifact.
+    # This buildx ignores --format, so parse the index digest from the plain output.
+    # Read the whole output: exiting awk early makes inspect die of SIGPIPE, which fails the job under pipefail.
+    - |
+      IMAGE_DIGEST=$(docker buildx imagetools inspect "${HARBORHOST}/gdutdays/gdutdays:${BIG_VERSION}-$(echo $COMMIT_TIME)" | awk '/^Digest:/ && !d {d=$2} END {print d}')
+      if ! echo "${IMAGE_DIGEST}" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+        echo "Failed to resolve image digest, got: '${IMAGE_DIGEST}'" >&2
+        exit 1
+      fi
+      echo "IMAGE_DIGEST=${IMAGE_DIGEST}" >> "${CI_PROJECT_DIR}/build.env"
+    - cat "${CI_PROJECT_DIR}/build.env"
   after_script:
     - echo "============================ CLEAN BUILD CACHE ============================="
     - docker buildx prune -a -f
@@ -428,11 +439,11 @@ image-sign:
       }
 
       : "${IMAGE_DIGEST:?docker-build-and-push did not export IMAGE_DIGEST}"
-      echo "Signing image ${VERSION} (${IMAGE_DIGEST}) and all platform manifests"
+      echo "Signing image ${BIG_VERSION}-$(echo $COMMIT_TIME) (${IMAGE_DIGEST}) and all platform manifests"
       sign --recursive "${HARBORHOST}/gdutdays/gdutdays@${IMAGE_DIGEST}"
 
       : "${CHART_DIGEST:?helm-build did not export CHART_DIGEST}"
-      echo "Signing chart ${VERSION} (${CHART_DIGEST})"
+      echo "Signing chart ${BIG_VERSION}-$(echo $COMMIT_TIME) (${CHART_DIGEST})"
       sign "${HARBORHOST}/gdutdays/gdutdays-helm@${CHART_DIGEST}"
 
       echo "Verifying signatures in ${HARBORHOST}"
@@ -442,7 +453,7 @@ image-sign:
         cosign verify --key cosign.pub --insecure-ignore-tlog=true "${ref}" >/dev/null
         echo "verified: ${ref}"
       done
-    - echo "VERSION=$VERSION" >> build.env
+    - echo "COMMIT_TIME=$COMMIT_TIME" >> build.env
   after_script:
     - rm -f cosign.key cosign.pub
   artifacts:
